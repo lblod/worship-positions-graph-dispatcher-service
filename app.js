@@ -1,8 +1,9 @@
 import bodyParser from "body-parser";
 import { app, errorHandler } from "mu";
 import { Delta } from "./lib/delta";
-import { ProcessingQueue } from './lib/processing-queue';
+import { ProcessingQueue, distributeAndSchedule } from './lib/processing-queue';
 import { Prerequisite } from "./lib/prerequisite";
+import { CronJob } from "cron";
 import {
   sendErrorAlert,
   getTypesForSubject,
@@ -21,11 +22,21 @@ import {
   dispatchToOrgGraphsConfig,
   dispatchToPublicGraphConfig
 } from "./dispatch-config";
-import { PUBLIC_GRAPH, DISPATCH_SOURCE_GRAPH } from "./config"
+import { PUBLIC_GRAPH, DISPATCH_SOURCE_GRAPH, ENABLE_HEALING, HEALING_CRON, NUMBER_OF_HEALING_QUEUES } from "./config"
+
+const PREREQUISITE = new Prerequisite();
 
 const PROCESSING_QUEUE = new ProcessingQueue('worship-positions-process-queue', {
-  prerequisite: new Prerequisite()
+  prerequisite: PREREQUISITE
 });
+
+console.log(`The healing pool will consist of ${NUMBER_OF_HEALING_QUEUES} queues`);
+const healingQueuePool = Array.from(
+  { length: NUMBER_OF_HEALING_QUEUES },
+  (_, index) => new ProcessingQueue(`worship-positions-healing-queue-${index}`, {
+    prerequisite: PREREQUISITE
+  })
+);
 
 const REPRESENTATIVE_ORGAN_TYPE = 'http://data.lblod.info/vocabularies/erediensten/RepresentatiefOrgaan';
 const STRUCTURED_IDENTIFIER_TYPE = 'https://data.vlaanderen.be/ns/generiek#GestructureerdeIdentificator';
@@ -261,6 +272,51 @@ async function dispatchToOrgGraphs(worshipAdministrativeUnit) {
       await moveSubjectDataToDestinationGraphs(subject, destinationGraphs);
     }
   }
+}
+
+/***********************************************
+ * HEALING CRON JOB
+ ***********************************************/
+
+/**
+ * Scheduled job to heal/redispatch all positions periodically.
+ */
+console.log(`ENABLE_HEALING is set to ${ENABLE_HEALING}`);
+if (ENABLE_HEALING) {
+  console.log(`HEALING_CRON is set to ${HEALING_CRON}`);
+  new CronJob(
+      HEALING_CRON,
+      async function () {
+        try {
+          console.log('Starting scheduled healing/redispatch of all positions...');
+
+          const configuredTypes = [
+            ...new Set([
+              ...dispatchToOrgGraphsConfig.map(c => c.type),
+              ...dispatchToPublicGraphConfig.map(c => c.type)
+            ])
+          ];
+
+          const subjects = await getSubjectsInDispatchSourceGraphByTypes(configuredTypes);
+          console.log(`Found ${subjects.length} subjects to heal/redispatch.`);
+
+          let scheduled = 0;
+          for (const subject of subjects) {
+            distributeAndSchedule(healingQueuePool, subject, () => processSubject(subject));
+            scheduled += 1;
+          }
+
+          console.log(`Healing scheduling done. Scheduled: ${scheduled} subjects across ${NUMBER_OF_HEALING_QUEUES} queues.`);
+        } catch (e) {
+          console.error(`Error during scheduled healing: ${e.message ? e.message : e}`);
+          await sendErrorAlert({
+            message: `Error during scheduled healing: ${e.message ? e.message : e}`
+          });
+        }
+      },
+      null,
+      true,
+  );
 }
 
 app.use(errorHandler);
