@@ -51,6 +51,24 @@ When starting the service, before dispatching the incoming deltas to the proper 
 
 The service then proceeds to doing an initial dispatching. The goal is to reduce the time needed for the initial sync : bypassing mu-auth for this step makes the initial sync substantially faster.
 
+## Healing cron
+
+The service includes an optional scheduled healing job that periodically redispatches all positions to ensure data consistency and fix any dispatch issues that may have occurred. The healing job follows the same dispatch logic as the manual dispatch endpoint, clearing data from non-source graphs before re-inserting.
+
+The healing functionality is controlled by the following environment variables:
+
+- `ENABLE_HEALING`: Set to `'true'` to enable the healing cron job. Defaults to disabled.
+- `HEALING_CRON`: Cron expression defining when the healing job should run. Defaults to `'0 2 * * 6'` (Saturday at 2 AM).
+- `NUMBER_OF_HEALING_QUEUES`: Number of parallel queues to use for healing operations. Defaults to `1`. Increase this value to process healing faster with multiple parallel queues.
+
+When the healing job runs, it:
+1. Retrieves all subjects in `DISPATCH_SOURCE_GRAPH` whose type matches the configured dispatch types
+2. Distributes them across the healing queue pool
+3. Processes each subject through the standard dispatch logic
+4. Logs progress to help monitor the healing process
+
+This is useful for recovering from any inconsistencies or ensuring all positions are correctly dispatched after configuration changes.
+
 ## API
 
 ### POST /delta
