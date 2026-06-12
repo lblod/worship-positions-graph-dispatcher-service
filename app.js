@@ -24,15 +24,17 @@ import {
 } from "./dispatch-config";
 import { PUBLIC_GRAPH, DISPATCH_SOURCE_GRAPH, ENABLE_HEALING, HEALING_CRON, NUMBER_OF_HEALING_QUEUES } from "./config"
 
+const PREREQUISITE = new Prerequisite();
+
 const PROCESSING_QUEUE = new ProcessingQueue('worship-positions-process-queue', {
-  prerequisite: new Prerequisite()
+  prerequisite: PREREQUISITE
 });
 
 console.log(`The healing pool will consist of ${NUMBER_OF_HEALING_QUEUES} queues`);
 const healingQueuePool = Array.from(
   { length: NUMBER_OF_HEALING_QUEUES },
   (_, index) => new ProcessingQueue(`worship-positions-healing-queue-${index}`, {
-    prerequisite: new Prerequisite()
+    prerequisite: PREREQUISITE
   })
 );
 
