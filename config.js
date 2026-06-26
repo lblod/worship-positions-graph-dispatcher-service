@@ -7,3 +7,5 @@ export const MANUAL_DISPATCH_BATCH_SIZE = parseInt(process.env.MANUAL_DISPATCH_B
 export const ENABLE_HEALING = process.env.ENABLE_HEALING === 'true';
 export const HEALING_CRON = process.env.HEALING_CRON || '0 2 * * 6'; // Default: Saturday at 2 AM
 export const NUMBER_OF_HEALING_QUEUES = parseInt(process.env.NUMBER_OF_HEALING_QUEUES || '1', 10);
+export const ENABLE_ORPHAN_CLEANUP = process.env.ENABLE_ORPHAN_CLEANUP === 'true';
+export const ORPHAN_CLEANUP_CRON = process.env.ORPHAN_CLEANUP_CRON || '0 3 * * 3'; // Default: Wednesday at 3 AM
