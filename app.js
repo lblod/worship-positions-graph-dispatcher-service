@@ -24,7 +24,7 @@ import {
   dispatchToOrgGraphsConfig,
   dispatchToPublicGraphConfig
 } from "./dispatch-config";
-import { PUBLIC_GRAPH, DISPATCH_SOURCE_GRAPH, ENABLE_HEALING, HEALING_CRON, NUMBER_OF_HEALING_QUEUES } from "./config"
+import { PUBLIC_GRAPH, DISPATCH_SOURCE_GRAPH, ENABLE_HEALING, HEALING_CRON, NUMBER_OF_HEALING_QUEUES, ENABLE_ORPHAN_CLEANUP, ORPHAN_CLEANUP_CRON } from "./config"
 
 const PREREQUISITE = new Prerequisite();
 
@@ -371,6 +371,53 @@ if (ENABLE_HEALING) {
           console.error(`Error during scheduled healing: ${e.message ? e.message : e}`);
           await sendErrorAlert({
             message: `Error during scheduled healing: ${e.message ? e.message : e}`
+          });
+        }
+      },
+      null,
+      true,
+  );
+}
+
+/***********************************************
+ * ORPHAN CLEANUP CRON JOB
+ ***********************************************/
+
+/**
+ * Scheduled job to clean up orphaned subjects periodically.
+ */
+console.log(`ENABLE_ORPHAN_CLEANUP is set to ${ENABLE_ORPHAN_CLEANUP}`);
+if (ENABLE_ORPHAN_CLEANUP) {
+  console.log(`ORPHAN_CLEANUP_CRON is set to ${ORPHAN_CLEANUP_CRON}`);
+  new CronJob(
+      ORPHAN_CLEANUP_CRON,
+      async function () {
+        try {
+          console.log('Starting scheduled orphan cleanup...');
+
+          const configuredTypes = [
+            ...new Set([
+              ...dispatchToOrgGraphsConfig.map(c => c.type),
+              ...dispatchToPublicGraphConfig.map(c => c.type)
+            ])
+          ];
+
+          const orphanedSubjects = await getAllOrphanedSubjects(configuredTypes);
+          console.log(`Found ${orphanedSubjects.length} orphaned subjects to remove.`);
+
+          let scheduled = 0;
+          for (const orphan of orphanedSubjects) {
+            if (!PROCESSING_QUEUE.hasJobForSubject(orphan)) {
+              PROCESSING_QUEUE.addJob(orphan, () => removeOrphanedSubjectFromAllGraphs(orphan));
+              scheduled += 1;
+            }
+          }
+
+          console.log(`Orphan cleanup scheduling done. Scheduled ${scheduled} orphans for removal. Queue size: ${PROCESSING_QUEUE.size()}.`);
+        } catch (e) {
+          console.error(`Error during scheduled orphan cleanup: ${e.message ? e.message : e}`);
+          await sendErrorAlert({
+            message: `Error during scheduled orphan cleanup: ${e.message ? e.message : e}`
           });
         }
       },
