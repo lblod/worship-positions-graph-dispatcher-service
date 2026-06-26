@@ -16,7 +16,9 @@ import {
   insertKboForAcmidm,
   getSubjectsToRedispatchToOrgGraph,
   getSubjectsToRedispatchToPublicGraph,
-  getSubjectsInDispatchSourceGraphByTypes
+  getSubjectsInDispatchSourceGraphByTypes,
+  getAllOrphanedSubjects,
+  removeOrphanedSubjectFromAllGraphs
 } from "./lib/queries";
 import {
   dispatchToOrgGraphsConfig,
@@ -159,6 +161,64 @@ app.post("/manual-dispatch", async function (req, res) {
     return res.status(201).send();
   } catch (e) {
     console.error(`Error while handling /manual-dispatch: ${e.message ? e.message : e}`);
+    return res.status(500).send({ message: e.message ? e.message : String(e) });
+  }
+});
+
+/**
+ * Removes orphaned subjects from destination graphs.
+ *
+ * Orphaned subjects are those that:
+ * - Have a configured dispatch type
+ * - Exist in destination graphs (not source/landing zones)
+ * - No longer exist in the source graph
+ *
+ * @route POST /cleanup-orphans
+ * @param {string} [type] - Optional: Only clean up orphans of this specific type.
+ *   Without this parameter, all configured types will be checked.
+ * @returns {Object} 201 - Empty response showing orphan deletion has started
+ * @returns {Object} 400 - When the supplied type isn't a configured dispatch type
+ */
+app.post("/cleanup-orphans", async function (req, res) {
+  try {
+    const configuredTypes = [
+      ...new Set([
+        ...dispatchToOrgGraphsConfig.map(c => c.type),
+        ...dispatchToPublicGraphConfig.map(c => c.type)
+      ])
+    ];
+
+    let typesToClean;
+    if (req.query.type) {
+      if (!configuredTypes.includes(req.query.type)) {
+        return res.status(400).send({
+          message: `Type "${req.query.type}" is not a configured dispatch type.`,
+          configuredTypes
+        });
+      }
+      typesToClean = [req.query.type];
+      console.log(`Cleaning up orphaned subjects of type ${req.query.type}`);
+    } else {
+      typesToClean = configuredTypes;
+      console.log(`Cleaning up all orphaned subjects across ${typesToClean.length} configured types`);
+    }
+
+    const orphanedSubjects = await getAllOrphanedSubjects(typesToClean);
+    console.log(`Found ${orphanedSubjects.length} orphaned subjects to remove.`);
+
+    let scheduled = 0;
+    for (const orphan of orphanedSubjects) {
+      if (!PROCESSING_QUEUE.hasJobForSubject(orphan)) {
+        PROCESSING_QUEUE.addJob(orphan, () => removeOrphanedSubjectFromAllGraphs(orphan));
+        scheduled += 1;
+      }
+    }
+
+    console.log(`Orphan cleanup scheduling done. Scheduled ${scheduled} orphans for removal. Queue size: ${PROCESSING_QUEUE.size()}.`);
+
+    return res.status(201).send();
+  } catch (e) {
+    console.error(`Error during orphan cleanup: ${e.message ? e.message : e}`);
     return res.status(500).send({ message: e.message ? e.message : String(e) });
   }
 });
