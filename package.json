@@ -1,6 +1,6 @@
 {
   "name": "worship-positions-graph-dispatcher-service",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "Microservice moves mandatarissen and ministers to correct org graph.",
   "repository": {
     "type": "git",
@@ -12,7 +12,7 @@
     "@lblod/mu-auth-sudo": "0.6.1",
     "lodash.flatten": "4.4.0",
     "fs-extra": "8.1.0",
-    "rdflib": "1.0.6",
+    "rdflib": "2.4.0",
     "body-parser": "1.19.0",
     "cron": "^2.2.0"
   },
