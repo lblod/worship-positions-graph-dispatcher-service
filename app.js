@@ -249,6 +249,48 @@ async function processSubject(subject) {
   }
 }
 
+async function healSubject(subject) {
+  try {
+    const types = await getTypesForSubject(subject);
+    const matchingPublicConfigs = dispatchToPublicGraphConfig.filter(config => types.find(type => type == config.type));
+    const matchingOrgConfigs = dispatchToOrgGraphsConfig.filter(config => types.find(type => type == config.type));
+
+    const destinationGraphs = new Set();
+
+    for (const config of matchingPublicConfigs) {
+      const canBePublic = await isSubjectPublicAfterAdditionalFilters(subject, config);
+      if (canBePublic) {
+        if (config.type == REPRESENTATIVE_ORGAN_TYPE) {
+          // ROs need a special treatment, they need extra triples to function with acmidm
+          await insertRepresentativeOrganExtraTriples(subject);
+        }
+        if (config.type == STRUCTURED_IDENTIFIER_TYPE) {
+          // KBOs need to be modeled differently to fit with acmidm requirements
+          await insertKboForAcmidm(subject);
+        }
+        destinationGraphs.add(PUBLIC_GRAPH);
+      }
+    }
+
+    for (const config of matchingOrgConfigs) {
+      const worshipAdministrativeUnit = await getWorshipAdministrativeUnitForSubject(subject, config);
+      if (worshipAdministrativeUnit) {
+        const graphs = await getDestinationGraphs(worshipAdministrativeUnit);
+        graphs.forEach(graph => destinationGraphs.add(graph));
+      }
+    }
+
+    if (destinationGraphs.size) {
+      await moveSubjectDataToDestinationGraphs(subject, [...destinationGraphs]);
+    }
+  } catch (e) {
+    console.error(`Error while healing a subject: ${e.message ? e.message : e}`);
+    await sendErrorAlert({
+      message: `Something unexpected went wrong while healing a subject: ${e.message ? e.message : e}`
+    });
+  }
+}
+
 async function processPublicSubject(subject, matchingPublicConfigs) {
   for (const config of matchingPublicConfigs) {
     const canBePublic = await isSubjectPublicAfterAdditionalFilters(subject, config);
@@ -362,7 +404,7 @@ if (ENABLE_HEALING) {
 
           let scheduled = 0;
           for (const subject of subjects) {
-            distributeAndSchedule(healingQueuePool, subject, () => processSubject(subject));
+            distributeAndSchedule(healingQueuePool, subject, () => healSubject(subject));
             scheduled += 1;
           }
 
