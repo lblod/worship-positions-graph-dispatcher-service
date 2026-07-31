@@ -277,8 +277,8 @@ async function getMatchingConfigsForSubject(subject) {
 }
 
 /**
- * Checks whether a subject is eligible for the public graph under the given config,
- * applying the ACMIDM-specific extra triples (RO/KBO) it needs to become eligible.
+ * Checks whether a subject is eligible for moving to the public graph under the given additionalFilter in dispatch-config.
+ * It also adds the ACMIDM-specific extra triples for RO/KBO types.
  */
 async function isSubjectPublicAndApplyExtras(subject, config) {
   const canBePublic = await isSubjectPublicAfterAdditionalFilters(subject, config);
