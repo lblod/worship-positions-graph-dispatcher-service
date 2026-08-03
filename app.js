@@ -190,12 +190,10 @@ app.post("/manual-heal", async function (req, res) {
 
     let scheduled = 0;
     for (const subject of subjects) {
-      if (!healingQueuePool.some(queue => queue.hasJobForSubject(subject))) {
-        distributeAndSchedule(healingQueuePool, subject, () => healSubject(subject));
-        scheduled += 1;
-      }
+      distributeAndSchedule(healingQueuePool, subject, () => healSubject(subject));
+      scheduled += 1;
     }
-    console.log(`Healing scheduling done. Newly scheduled: ${scheduled} subjects across ${NUMBER_OF_HEALING_QUEUES} queues.`);
+    console.log(`Healing scheduling done. Scheduled: ${scheduled} subjects across ${NUMBER_OF_HEALING_QUEUES} queues.`);
     return res.status(201).send();
   } catch (e) {
     console.error(`Error while handling /manual-heal: ${e.message ? e.message : e}`);
@@ -335,7 +333,7 @@ async function healSubject(subject) {
     }
 
     if (destinationGraphs.size) {
-      await moveSubjectDataToDestinationGraphs(subject, [...destinationGraphs]);
+      await moveSubjectDataToDestinationGraphs(subject, [...destinationGraphs], true);
     }
   } catch (e) {
     console.error(`Error while healing a subject: ${e.message ? e.message : e}`);

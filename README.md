@@ -69,6 +69,12 @@ When the healing job runs, it:
 
 This is useful for recovering from any inconsistencies or ensuring all positions are correctly dispatched after configuration changes.
 
+### Direct database access during healing
+
+- `DIRECT_DATABASE_ENDPOINT`: Optional SPARQL endpoint. When set, the healing flow (the healing cron and the `/manual-heal` endpoint) writes its dispatch changes directly to this endpoint instead of going through mu-auth/sparql-parser, which speeds up healing runs. If unset, healing falls back to `MU_SPARQL_ENDPOINT` like every other flow.
+
+Only the healing flow is allowed to bypass mu-auth/sparql-parser this way. The regular delta-triggered dispatch, `/manual-dispatch`, and the orphan cleanup flow (`/cleanup-orphans` and its cron) always go through sparql-parser, regardless of whether `DIRECT_DATABASE_ENDPOINT` is set. This split is intentional and enforced in code via a `direct` boolean parameter on the underlying query functions, to avoid confusion about which flow bypasses mu-auth.
+
 ## API
 
 ### POST /delta
