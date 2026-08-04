@@ -190,8 +190,10 @@ app.post("/manual-heal", async function (req, res) {
 
     let scheduled = 0;
     for (const subject of subjects) {
-      distributeAndSchedule(healingQueuePool, subject, () => healSubject(subject));
-      scheduled += 1;
+      if (!healingQueuePool.some(queue => queue.hasJobForSubject(subject))) {
+        distributeAndSchedule(healingQueuePool, subject, () => healSubject(subject));
+        scheduled += 1;
+      }
     }
     console.log(`Healing scheduling done. Scheduled: ${scheduled} subjects across ${NUMBER_OF_HEALING_QUEUES} queues.`);
     return res.status(201).send();
@@ -446,8 +448,10 @@ if (ENABLE_HEALING) {
 
           let scheduled = 0;
           for (const subject of subjects) {
-            distributeAndSchedule(healingQueuePool, subject, () => healSubject(subject));
-            scheduled += 1;
+            if (!healingQueuePool.some(queue => queue.hasJobForSubject(subject))) {
+              distributeAndSchedule(healingQueuePool, subject, () => healSubject(subject));
+              scheduled += 1;
+            }
           }
 
           console.log(`Healing scheduling done. Scheduled: ${scheduled} subjects across ${NUMBER_OF_HEALING_QUEUES} queues.`);
