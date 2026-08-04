@@ -1,6 +1,6 @@
 {
   "name": "worship-positions-graph-dispatcher-service",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "description": "Microservice moves mandatarissen and ministers to correct org graph.",
   "repository": {
     "type": "git",
