@@ -166,6 +166,44 @@ app.post("/manual-dispatch", async function (req, res) {
 });
 
 /**
+ * Triggers the healing process manually, using the exact same logic as the
+ * scheduled healing cron: every subject in DISPATCH_SOURCE_GRAPH whose type
+ * appears in the dispatch configuration is healed. Useful for triggering a
+ * healing run on demand without waiting for the cron to fire.
+ *
+ * @route POST /manual-heal
+ * @returns {Object} 201 - Empty response indicating healing has been scheduled.
+ */
+app.post("/manual-heal", async function (req, res) {
+  try {
+    const configuredTypes = [
+      ...new Set([
+        ...dispatchToOrgGraphsConfig.map(c => c.type),
+        ...dispatchToPublicGraphConfig.map(c => c.type)
+      ])
+    ];
+
+    console.log(`Healing all configured subjects from GRAPH ${DISPATCH_SOURCE_GRAPH}`);
+
+    const subjects = await getSubjectsInDispatchSourceGraphByTypes(configuredTypes);
+    console.log(`Found ${subjects.length} subjects to heal.`);
+
+    let scheduled = 0;
+    for (const subject of subjects) {
+      if (!healingQueuePool.some(queue => queue.hasJobForSubject(subject))) {
+        distributeAndSchedule(healingQueuePool, subject, () => healSubject(subject));
+        scheduled += 1;
+      }
+    }
+    console.log(`Healing scheduling done. Scheduled: ${scheduled} subjects across ${NUMBER_OF_HEALING_QUEUES} queues.`);
+    return res.status(201).send();
+  } catch (e) {
+    console.error(`Error while handling /manual-heal: ${e.message ? e.message : e}`);
+    return res.status(500).send({ message: e.message ? e.message : String(e) });
+  }
+});
+
+/**
  * Removes orphaned subjects from destination graphs.
  *
  * Orphaned subjects are those that:
@@ -228,16 +266,43 @@ app.post("/cleanup-orphans", async function (req, res) {
  ***********************************************/
 
 /**
+ * Finds the dispatch configurations matching a subject's types.
+ */
+async function getMatchingConfigsForSubject(subject) {
+  const types = await getTypesForSubject(subject);
+  return {
+    matchingPublicConfigs: dispatchToPublicGraphConfig.filter(config => types.find(type => type == config.type)),
+    matchingOrgConfigs: dispatchToOrgGraphsConfig.filter(config => types.find(type => type == config.type))
+  };
+}
+
+/**
+ * Checks whether a subject is eligible for moving to the public graph under the given additionalFilter in dispatch-config.
+ * It also adds the ACMIDM-specific extra triples for RO/KBO types.
+ */
+async function isSubjectPublicAndApplyExtras(subject, config) {
+  const canBePublic = await isSubjectPublicAfterAdditionalFilters(subject, config);
+
+  if (canBePublic) {
+    if (config.type == REPRESENTATIVE_ORGAN_TYPE) {
+      // ROs need a special treatment, they need extra triples to function with acmidm
+      await insertRepresentativeOrganExtraTriples(subject);
+    }
+    if (config.type == STRUCTURED_IDENTIFIER_TYPE) {
+      // KBOs need to be modeled differently to fit with acmidm requirements
+      await insertKboForAcmidm(subject);
+    }
+  }
+
+  return canBePublic;
+}
+
+/**
  * Processes a subject by finding if it should be dispatched and where
  */
 async function processSubject(subject) {
   try {
-    // Get the types of the subject
-    const types = await getTypesForSubject(subject);
-
-    // Find dispatch configurations for the types found
-    const matchingPublicConfigs = dispatchToPublicGraphConfig.filter(config => types.find(type => type == config.type));
-    const matchingOrgConfigs = dispatchToOrgGraphsConfig.filter(config => types.find(type => type == config.type));
+    const { matchingPublicConfigs, matchingOrgConfigs } = await getMatchingConfigsForSubject(subject);
 
     await processPublicSubject(subject, matchingPublicConfigs);
     await processOrgSubject(subject, matchingOrgConfigs);
@@ -249,21 +314,42 @@ async function processSubject(subject) {
   }
 }
 
+async function healSubject(subject) {
+  try {
+    const { matchingPublicConfigs, matchingOrgConfigs } = await getMatchingConfigsForSubject(subject);
+
+    const destinationGraphs = new Set();
+
+    for (const config of matchingPublicConfigs) {
+      if (await isSubjectPublicAndApplyExtras(subject, config)) {
+        destinationGraphs.add(PUBLIC_GRAPH);
+      }
+    }
+
+    for (const config of matchingOrgConfigs) {
+      const worshipAdministrativeUnit = await getWorshipAdministrativeUnitForSubject(subject, config);
+      if (worshipAdministrativeUnit) {
+        const graphs = await getDestinationGraphs(worshipAdministrativeUnit);
+        graphs.forEach(graph => destinationGraphs.add(graph));
+      }
+    }
+
+    if (destinationGraphs.size) {
+      await moveSubjectDataToDestinationGraphs(subject, [...destinationGraphs], true);
+    }
+  } catch (e) {
+    console.error(`Error while healing a subject: ${e.message ? e.message : e}`);
+    await sendErrorAlert({
+      message: `Something unexpected went wrong while healing a subject: ${e.message ? e.message : e}`
+    });
+  }
+}
+
 async function processPublicSubject(subject, matchingPublicConfigs) {
   for (const config of matchingPublicConfigs) {
-    const canBePublic = await isSubjectPublicAfterAdditionalFilters(subject, config);
+    const canBePublic = await isSubjectPublicAndApplyExtras(subject, config);
 
     if (canBePublic) {
-      if (config.type == REPRESENTATIVE_ORGAN_TYPE) {
-        // ROs need a special treatment, they need extra triples to function with acmidm
-        await insertRepresentativeOrganExtraTriples(subject);
-      }
-
-      if (config.type == STRUCTURED_IDENTIFIER_TYPE) {
-        // KBOs need to be modeled differently to fit with acmidm requirements
-        await insertKboForAcmidm(subject);
-      }
-
       await dispatchToPublicGraph(subject, config);
     }
   }
@@ -362,8 +448,10 @@ if (ENABLE_HEALING) {
 
           let scheduled = 0;
           for (const subject of subjects) {
-            distributeAndSchedule(healingQueuePool, subject, () => processSubject(subject));
-            scheduled += 1;
+            if (!healingQueuePool.some(queue => queue.hasJobForSubject(subject))) {
+              distributeAndSchedule(healingQueuePool, subject, () => healSubject(subject));
+              scheduled += 1;
+            }
           }
 
           console.log(`Healing scheduling done. Scheduled: ${scheduled} subjects across ${NUMBER_OF_HEALING_QUEUES} queues.`);
